@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import readline from "node:readline/promises";
 import sharp from "sharp";
 
 const [, , inputDir, outputBaseName] = process.argv;
@@ -27,6 +28,20 @@ const IMAGE_EXTENSIONS = new Set([
 ]);
 
 const resolvedDir = path.resolve(inputDir);
+
+let shouldHalfSize = true;
+if (process.stdin.isTTY && process.stdout.isTTY) {
+	const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+	const answer = (
+		await rl.question("Resize each image to 50% before converting to WebP? (Y/n): ")
+	)
+		.trim()
+		.toLowerCase();
+	rl.close();
+	shouldHalfSize = answer === "" || answer === "y" || answer === "yes";
+} else {
+	console.log("ℹ️ Non-interactive mode detected. Using default: 50% resize enabled.");
+}
 
 let isDir = false;
 try {
@@ -69,13 +84,23 @@ for (let i = 0; i < imageFiles.length; i++) {
 		if (w == null || h == null) {
 			throw new Error("Could not read image dimensions");
 		}
-		const halfW = Math.max(1, Math.round(w / 2));
-		const halfH = Math.max(1, Math.round(h / 2));
-		await sharp(inputPath)
-			.resize(halfW, halfH)
-			.webp({ quality: 70 })
-			.toFile(outputPath);
-		console.log(`✨ ${file} → ${path.basename(outputPath)} (${w}×${h} → ${halfW}×${halfH})`);
+
+		let outputW = w;
+		let outputH = h;
+		let pipeline = sharp(inputPath);
+
+		if (shouldHalfSize) {
+			outputW = Math.max(1, Math.round(w / 2));
+			outputH = Math.max(1, Math.round(h / 2));
+			pipeline = pipeline.resize(outputW, outputH);
+		}
+
+		await pipeline.webp({ quality: 70 }).toFile(outputPath);
+
+		const sizeText = shouldHalfSize
+			? `${w}×${h} → ${outputW}×${outputH}`
+			: `${w}×${h} (kept original size)`;
+		console.log(`✨ ${file} → ${path.basename(outputPath)} (${sizeText})`);
 	} catch (error) {
 		failed++;
 		const message = error instanceof Error ? error.message : String(error);
