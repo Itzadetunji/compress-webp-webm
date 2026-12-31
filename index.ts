@@ -330,10 +330,27 @@ async function targetVideoBitrate(inputPath: string, info: VideoInfo): Promise<n
 	return Math.max(80_000, Math.floor(capped));
 }
 
+// sharp cannot read BMP, so let ffmpeg turn it into a PNG first.
+async function decodeBmp(inputPath: string): Promise<Buffer> {
+	if (Bun.which("ffmpeg") == null) throw new Error("BMP files need ffmpeg installed and on your PATH");
+	const proc = Bun.spawn(
+		["ffmpeg", "-loglevel", "error", "-i", inputPath, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"],
+		{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+	);
+	const [png, stderr, code] = await Promise.all([
+		new Response(proc.stdout).arrayBuffer(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (code !== 0) throw new Error(stderr.trim() || "Could not read BMP file");
+	return Buffer.from(png);
+}
+
 async function compressImage(inputPath: string, outputPath: string, halfSize: boolean): Promise<void> {
 	// Other multi-page formats (such as TIFF) are documents, not animations.
 	const animated = [".gif", ".webp"].includes(extensionOf(inputPath));
-	const meta = await sharp(inputPath, { animated }).metadata();
+	const source = extensionOf(inputPath) === ".bmp" ? await decodeBmp(inputPath) : inputPath;
+	const meta = await sharp(source, { animated }).metadata();
 	const frameHeight = meta.pageHeight ?? meta.height;
 	if (meta.width == null || frameHeight == null) throw new Error("Could not read image dimensions");
 
@@ -341,7 +358,7 @@ async function compressImage(inputPath: string, outputPath: string, halfSize: bo
 	const width = oriented ? frameHeight : meta.width;
 	const height = oriented ? meta.width : frameHeight;
 
-	let pipeline = sharp(inputPath, { animated });
+	let pipeline = sharp(source, { animated });
 	if ((meta.pages ?? 1) === 1) pipeline = pipeline.rotate();
 	if (halfSize) {
 		pipeline = pipeline.resize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
