@@ -244,6 +244,7 @@ async function askQuestions(gpu: GpuPlan): Promise<{ mode: Mode; halfSize: boole
 }
 
 async function commandOk(command: string, args: string[]): Promise<boolean> {
+	if (Bun.which(command) == null) return false;
 	const proc = Bun.spawn([command, ...args], { stdout: "ignore", stderr: "ignore" });
 	return (await proc.exited) === 0;
 }
