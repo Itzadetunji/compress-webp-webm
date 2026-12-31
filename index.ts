@@ -464,6 +464,7 @@ async function compressFiles(
 	useGpu: boolean,
 ): Promise<void> {
 	let failed = 0;
+	let skipped = 0;
 	const spinner = p.spinner();
 
 	for (let i = 0; i < files.length; i++) {
@@ -495,6 +496,12 @@ async function compressFiles(
 			}
 
 			const after = (await fs.stat(outputPath)).size;
+			if (mode === "images" && after >= before) {
+				await fs.unlink(outputPath);
+				skipped++;
+				spinner.stop(`${c.yellow("•")} ${inputName} ${c.dim("— already smaller than the WebP version, kept original")}`);
+				continue;
+			}
 			const saved = before > 0 ? Math.max(0, (1 - after / before) * 100) : 0;
 			spinner.stop(
 				`${c.green("✔")} ${inputName} ${c.dim("→")} ${c.white(outputName)}  ${c.dim(formatBytes(before))} ${c.dim("→")} ${c.cyan(formatBytes(after))} ${c.green(`-${saved.toFixed(0)}%`)}`,
@@ -507,7 +514,7 @@ async function compressFiles(
 	}
 
 	if (failed > 0) throw new Error(`${failed} file(s) failed`);
-	p.log.success(`${c.bold(String(files.length))} file(s) written to ${c.underline(outputDir)}`);
+	p.log.success(`${c.bold(String(files.length - skipped))} file(s) written to ${c.underline(outputDir)}`);
 }
 
 const inputArgument = process.argv[2];
