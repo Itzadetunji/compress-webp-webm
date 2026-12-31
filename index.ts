@@ -330,15 +330,18 @@ async function targetVideoBitrate(inputPath: string, info: VideoInfo): Promise<n
 }
 
 async function compressImage(inputPath: string, outputPath: string, halfSize: boolean): Promise<void> {
-	const meta = await sharp(inputPath).metadata();
-	if (meta.width == null || meta.height == null) throw new Error("Could not read image dimensions");
+	// Other multi-page formats (such as TIFF) are documents, not animations.
+	const animated = [".gif", ".webp"].includes(extensionOf(inputPath));
+	const meta = await sharp(inputPath, { animated }).metadata();
+	const frameHeight = meta.pageHeight ?? meta.height;
+	if (meta.width == null || frameHeight == null) throw new Error("Could not read image dimensions");
 
 	const oriented = meta.orientation != null && meta.orientation >= 5;
-	const width = oriented ? meta.height : meta.width;
-	const height = oriented ? meta.width : meta.height;
-	if (width == null || height == null) throw new Error("Could not read image dimensions");
+	const width = oriented ? frameHeight : meta.width;
+	const height = oriented ? meta.width : frameHeight;
 
-	let pipeline = sharp(inputPath).rotate();
+	let pipeline = sharp(inputPath, { animated });
+	if ((meta.pages ?? 1) === 1) pipeline = pipeline.rotate();
 	if (halfSize) {
 		pipeline = pipeline.resize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
 	}
