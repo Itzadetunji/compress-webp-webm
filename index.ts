@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { parseArgs } from "node:util";
 import * as p from "@clack/prompts";
 import c from "picocolors";
 import sharp from "sharp";
@@ -346,7 +347,7 @@ async function decodeBmp(inputPath: string): Promise<Buffer> {
 	return Buffer.from(png);
 }
 
-async function compressImage(inputPath: string, outputPath: string, halfSize: boolean): Promise<void> {
+async function compressImage(inputPath: string, outputPath: string, halfSize: boolean, quality: number): Promise<void> {
 	// Other multi-page formats (such as TIFF) are documents, not animations.
 	const animated = [".gif", ".webp"].includes(extensionOf(inputPath));
 	const source = extensionOf(inputPath) === ".bmp" ? await decodeBmp(inputPath) : inputPath;
@@ -363,7 +364,7 @@ async function compressImage(inputPath: string, outputPath: string, halfSize: bo
 	if (halfSize) {
 		pipeline = pipeline.resize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
 	}
-	await pipeline.webp({ quality: 70 }).toFile(outputPath);
+	await pipeline.webp({ quality }).toFile(outputPath);
 }
 
 function parseProgressTime(chunk: string): number | null {
@@ -479,6 +480,7 @@ async function compressFiles(
 	singleFile: boolean,
 	gpu: GpuPlan,
 	useGpu: boolean,
+	quality: number,
 ): Promise<void> {
 	let failed = 0;
 	let skipped = 0;
@@ -501,7 +503,7 @@ async function compressFiles(
 			spinner.start(label);
 
 			if (mode === "images") {
-				await compressImage(inputPath, outputPath, halfSize);
+				await compressImage(inputPath, outputPath, halfSize, quality);
 			} else {
 				await compressVideo(inputPath, outputPath, videoPlan, (ratio, timeSec, duration) => {
 					const pct = `${Math.round(ratio * 100)}%`;
@@ -534,11 +536,32 @@ async function compressFiles(
 	p.log.success(`${c.bold(String(files.length - skipped))} file(s) written to ${c.underline(outputDir)}`);
 }
 
-const inputArgument = process.argv[2];
-if (!inputArgument) {
-	console.error(`${c.red("Usage:")} bun index.ts ${c.cyan("<file-or-folder-path>")}`);
+function usage(message?: string): never {
+	if (message) console.error(c.red(message));
+	console.error(`${c.red("Usage:")} bun index.ts ${c.cyan("<file-or-folder-path>")} ${c.dim("[--quality 1-100]")}`);
 	process.exit(1);
 }
+
+function readArguments(): { inputArgument: string; quality: number } {
+	let parsed: { values: { quality?: string }; positionals: string[] };
+	try {
+		parsed = parseArgs({
+			args: process.argv.slice(2),
+			options: { quality: { type: "string", short: "q" } },
+			allowPositionals: true,
+		});
+	} catch (error) {
+		usage(error instanceof Error ? error.message : String(error));
+	}
+	const quality = Number(parsed.values.quality ?? 70);
+	if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
+		usage("--quality must be a whole number between 1 and 100");
+	}
+	if (!parsed.positionals[0]) usage();
+	return { inputArgument: parsed.positionals[0], quality };
+}
+
+const { inputArgument, quality } = readArguments();
 
 const inputPath = path.resolve(inputArgument);
 let inputStat: Awaited<ReturnType<typeof fs.stat>>;
@@ -578,7 +601,7 @@ if (singleFile) {
 		process.exit(1);
 	}
 	try {
-		await compressFiles([inputPath], kind, path.dirname(inputPath), halfSize, true, gpu, useGpu);
+		await compressFiles([inputPath], kind, path.dirname(inputPath), halfSize, true, gpu, useGpu, quality);
 		p.outro(c.green("Done."));
 	} catch {
 		p.outro(c.red("Finished with errors."));
@@ -620,7 +643,7 @@ for (const kind of modes) {
 	const outputDir = path.join(inputPath, outputName);
 	await fs.mkdir(outputDir, { recursive: true });
 	try {
-		await compressFiles(files, kind, outputDir, halfSize, false, gpu, useGpu);
+		await compressFiles(files, kind, outputDir, halfSize, false, gpu, useGpu, quality);
 	} catch {
 		hadError = true;
 	}
